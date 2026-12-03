@@ -21,6 +21,7 @@ export type Database = {
           user_id: string
           window_start: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           request_count?: number
@@ -45,6 +46,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           canvas_data?: string | null
           created_at?: string
@@ -77,6 +79,7 @@ export type Database = {
           rarity: string
           unlock_condition: string | null
         }
+        ComputedFields: never
         Insert: {
           category?: string
           created_at?: string
@@ -114,6 +117,7 @@ export type Database = {
           user_id: string
           username: string
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           created_at?: string
@@ -147,6 +151,7 @@ export type Database = {
           nft_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           earned_at?: string
           id?: string
@@ -171,20 +176,21 @@ export type Database = {
       }
       user_progress: {
         Row: {
-          game_state: Json
-          learning_tools: Json
+          game_state: NonNullable<Json>
+          learning_tools: NonNullable<Json>
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
-          game_state?: Json
-          learning_tools?: Json
+          game_state?: NonNullable<Json>
+          learning_tools?: NonNullable<Json>
           updated_at?: string
           user_id: string
         }
         Update: {
-          game_state?: Json
-          learning_tools?: Json
+          game_state?: NonNullable<Json>
+          learning_tools?: NonNullable<Json>
           updated_at?: string
           user_id?: string
         }
