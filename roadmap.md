@@ -13,3 +13,9 @@
 - [ ] Unify older games/stories with frosted Arctic design
 - [ ] Image size/speed optimisation
 - [ ] Pronunciation scoring with AI; real spaced repetition
+
+## Academic document translator
+- [ ] Integrate a translator tab without changing existing chat
+- [ ] Parse PDF, DOCX and PPTX privately and generate bilingual DOCX/PDF
+- [ ] Test extraction, tables, images, medical text and long files
+- [ ] Real AI end-to-end translation — blocked: owner declined AI credit use; keep inference disabled

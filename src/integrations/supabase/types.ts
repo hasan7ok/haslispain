@@ -14,6 +14,37 @@ export type Database = {
   }
   public: {
     Tables: {
+      academic_translation_batches: {
+        Row: {
+          batch_key: string
+          created_at: string
+          error_code: string | null
+          expires_at: string
+          result: Json | null
+          status: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          batch_key: string
+          created_at?: string
+          error_code?: string | null
+          expires_at?: string
+          result?: Json | null
+          status?: string
+          user_id: string
+        }
+        Update: {
+          batch_key?: string
+          created_at?: string
+          error_code?: string | null
+          expires_at?: string
+          result?: Json | null
+          status?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       chat_rate_limits: {
         Row: {
           id: string
@@ -205,6 +236,10 @@ export type Database = {
       check_username_exists: {
         Args: { target_username: string }
         Returns: boolean
+      }
+      claim_academic_translation: {
+        Args: { p_key: string; p_user: string }
+        Returns: Json
       }
     }
     Enums: {

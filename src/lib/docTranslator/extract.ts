@@ -1,168 +1,132 @@
-import JSZip from 'jszip';
-import mammoth from 'mammoth';
 import * as pdfjs from 'pdfjs-dist';
 import workerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { Block, ParsedDoc } from './types';
-
-pdfjs.GlobalWorkerOptions.workerSrc = workerSrc;
-
-export const MAX_FILE_BYTES = 20 * 1024 * 1024;
-export type DocKind = 'pdf' | 'docx' | 'pptx';
-
-export function detectKind(file: File): DocKind | null {
-  const n = file.name.toLowerCase();
-  if (n.endsWith('.pdf')) return 'pdf';
-  if (n.endsWith('.docx')) return 'docx';
-  if (n.endsWith('.pptx')) return 'pptx';
-  return null;
+import { imageBlock, parseWord, resolveZipPath, safeZip } from './ooxml';
+pdfjs.GlobalWorkerOptions.workerSrc=workerSrc;
+export const MAX_FILE_BYTES=20*1024*1024;
+export type DocKind='pdf'|'docx'|'pptx';
+export function detectKind(file: Pick<File,'name'>):DocKind|null {
+  const ext=file.name.toLowerCase().split('.').pop();
+  return ext==='pdf'||ext==='docx'||ext==='pptx'?ext:null;
 }
-
-/** Checks magic bytes so a renamed file is rejected. */
-async function checkSignature(file: File, kind: DocKind) {
-  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
-  const ok = kind === 'pdf'
-    ? head[0] === 0x25 && head[1] === 0x50 && head[2] === 0x44 && head[3] === 0x46
-    : head[0] === 0x50 && head[1] === 0x4b;
-  if (!ok) throw new Error('محتوى الملف لا يطابق امتداده');
+export async function checkSignature(file:File,kind:DocKind) {
+  if(!file.size || file.size>MAX_FILE_BYTES) throw new Error('الملف فارغ أو حجمه يتجاوز 20 ميغابايت.');
+  const head=new Uint8Array(await file.slice(0,4).arrayBuffer());
+  const ok=kind==='pdf'?head[0]===37&&head[1]===80&&head[2]===68&&head[3]===70:head[0]===80&&head[1]===75&&head[2]===3&&head[3]===4;
+  if(!ok)throw new Error('محتوى الملف لا يطابق امتداده.');
 }
-
-let counter = 0;
-const nid = () => `s${++counter}`;
-const clean = (t: string) => t.replace(/\s+/g, ' ').trim();
-
-function imgSize(data: Uint8Array, mime: string): Promise<{ width: number; height: number }> {
-  return new Promise((resolve) => {
-    const url = URL.createObjectURL(new Blob([data], { type: mime }));
-    const img = new Image();
-    img.onload = () => { resolve({ width: img.naturalWidth, height: img.naturalHeight }); URL.revokeObjectURL(url); };
-    img.onerror = () => { resolve({ width: 400, height: 300 }); URL.revokeObjectURL(url); };
-    img.src = url;
-  });
-}
-
-const SUPPORTED_IMG = /image\/(png|jpe?g|gif|bmp)/;
-
-async function fromDocx(file: File): Promise<Block[]> {
-  const { value: html } = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() });
-  const doc = new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html');
-  const blocks: Block[] = [];
-  const pushImages = async (el: Element) => {
-    for (const img of Array.from(el.querySelectorAll('img'))) {
-      const m = img.getAttribute('src')?.match(/^data:(image\/[^;]+);base64,(.*)$/);
-      if (!m || !SUPPORTED_IMG.test(m[1])) continue;
-      const data = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
-      blocks.push({ kind: 'image', data, mime: m[1], ...(await imgSize(data, m[1])) });
-    }
-  };
-  for (const el of Array.from(doc.body.firstElementChild!.children)) {
-    const tag = el.tagName.toLowerCase();
-    if (/^h[1-6]$/.test(tag)) { const t = clean(el.textContent ?? ''); if (t) blocks.push({ kind: 'heading', level: Number(tag[1]), id: nid(), text: t }); }
-    else if (tag === 'ul' || tag === 'ol') {
-      const items = Array.from(el.querySelectorAll(':scope > li')).map((li) => ({ id: nid(), text: clean(li.textContent ?? '') })).filter((i) => i.text);
-      if (items.length) blocks.push({ kind: 'list', ordered: tag === 'ol', items });
-    } else if (tag === 'table') {
-      const rows = Array.from(el.querySelectorAll('tr')).map((tr) => Array.from(tr.querySelectorAll('td,th')).map((c) => ({ id: nid(), text: clean(c.textContent ?? '') })));
-      if (rows.length) blocks.push({ kind: 'table', rows });
-    } else {
-      const t = clean(el.textContent ?? '');
-      if (t) blocks.push({ kind: 'paragraph', id: nid(), text: t });
-    }
-    await pushImages(el);
-  }
-  return blocks;
-}
-
-async function fromPptx(file: File): Promise<Block[]> {
-  const zip = await JSZip.loadAsync(await file.arrayBuffer());
-  const slides = Object.keys(zip.files).filter((p) => /^ppt\/slides\/slide\d+\.xml$/.test(p))
-    .sort((a, b) => Number(a.match(/(\d+)\.xml/)![1]) - Number(b.match(/(\d+)\.xml/)![1]));
-  const blocks: Block[] = [];
-  const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
-  const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
-  for (const [i, path] of slides.entries()) {
-    blocks.push({ kind: 'pagebreak', label: `Slide ${i + 1}` });
-    const xml = new DOMParser().parseFromString(await zip.file(path)!.async('text'), 'application/xml');
-    for (const sp of Array.from(xml.getElementsByTagNameNS(P, 'sp'))) {
-      const ph = sp.getElementsByTagNameNS(P, 'ph')[0]?.getAttribute('type') ?? '';
-      const isTitle = ph === 'title' || ph === 'ctrTitle';
-      for (const para of Array.from(sp.getElementsByTagNameNS(A, 'p'))) {
-        const t = clean(Array.from(para.getElementsByTagNameNS(A, 't')).map((n) => n.textContent).join(''));
-        if (!t) continue;
-        blocks.push(isTitle ? { kind: 'heading', level: 2, id: nid(), text: t } : { kind: 'paragraph', id: nid(), text: t });
+async function fromPptx(file:File):Promise<ParsedDoc> {
+  const zip=await safeZip(await file.arrayBuffer());
+  const slides=Object.keys(zip.files).filter(p=>/^ppt\/slides\/slide\d+\.xml$/.test(p)).sort((a,b)=>Number(a.match(/\d+/)?.[0])-Number(b.match(/\d+/)?.[0]));
+  if(!slides.length)throw new Error('لا توجد شرائح قابلة للقراءة.');
+  const blocks:Block[]=[];
+  const warnings=['يُحوّل العرض إلى مستند ثنائي اللغة، وليس إلى شرائح مطابقة. مواضع الأشكال والمخططات غير مدعومة بالكامل.'];
+  const A='http://schemas.openxmlformats.org/drawingml/2006/main';
+  const P='http://schemas.openxmlformats.org/presentationml/2006/main';
+  const R='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  let serial=0;
+  const nid=()=>`s${++serial}`;
+  for(const [i,path] of slides.entries()) {
+    blocks.push({kind:'pagebreak',label:`Slide ${i+1}`});
+    const f=zip.file(path);if(!f)continue;
+    const xml=new DOMParser().parseFromString(await f.async('text'),'application/xml');
+    const rel=zip.file(path.replace('slides/','slides/_rels/')+'.rels');
+    const rels=new Map<string,string>();
+    if(rel) {
+      const rxml=new DOMParser().parseFromString(await rel.async('text'),'application/xml');
+      for(const r of Array.from(rxml.getElementsByTagName('Relationship'))) {
+        const id=r.getAttribute('Id'),target=r.getAttribute('Target');
+        if(id&&target&&r.getAttribute('TargetMode')!=='External')rels.set(id,resolveZipPath(path,target));
       }
     }
-    for (const tbl of Array.from(xml.getElementsByTagNameNS(A, 'tbl'))) {
-      const rows = Array.from(tbl.getElementsByTagNameNS(A, 'tr')).map((tr) => Array.from(tr.getElementsByTagNameNS(A, 'tc')).map((tc) => ({ id: nid(), text: clean(Array.from(tc.getElementsByTagNameNS(A, 't')).map((n) => n.textContent).join(' ')) })));
-      if (rows.length) blocks.push({ kind: 'table', rows });
-    }
-    const rels = zip.file(path.replace('slides/', 'slides/_rels/') + '.rels');
-    if (rels) {
-      const relXml = new DOMParser().parseFromString(await rels.async('text'), 'application/xml');
-      for (const r of Array.from(relXml.getElementsByTagName('Relationship'))) {
-        if (!r.getAttribute('Type')?.endsWith('/image')) continue;
-        const target = 'ppt/' + r.getAttribute('Target')!.replace('../', '');
-        const ext = target.split('.').pop()!.toLowerCase();
-        const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : `image/${ext}`;
-        const f = zip.file(target);
-        if (!f || !SUPPORTED_IMG.test(mime)) continue;
-        const data = await f.async('uint8array');
-        blocks.push({ kind: 'image', data, mime, ...(await imgSize(data, mime)) });
+    const tree=xml.getElementsByTagNameNS(P,'spTree')[0];
+    const visit=async(el:Element):Promise<void>=>{
+      const tables=el.getElementsByTagNameNS(A,'tbl');
+      if(el.localName==='graphicFrame' && tables.length) {
+        for(const tbl of Array.from(tables)) {
+          const rows=Array.from(tbl.getElementsByTagNameNS(A,'tr')).map(tr=>Array.from(tr.getElementsByTagNameNS(A,'tc')).map(tc=>{
+            const paragraphs=Array.from(tc.getElementsByTagNameNS(A,'p')).map(p=>({id:nid(),text:Array.from(p.getElementsByTagNameNS(A,'t')).map(t=>t.textContent ?? '').join('')})).filter(p=>p.text.trim());
+            return {id:paragraphs[0]?.id??nid(),text:paragraphs.map(p=>p.text).join('\n'),paragraphs};
+          }));blocks.push({kind:'table',rows});
+        }return;
       }
-    }
-  }
-  return blocks;
-}
-
-async function fromPdf(file: File, onProgress?: (p: number) => void): Promise<Block[]> {
-  const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
-  const blocks: Block[] = [];
-  let textChars = 0;
-  for (let n = 1; n <= pdf.numPages; n++) {
-    const page = await pdf.getPage(n);
-    const content = await page.getTextContent();
-    blocks.push({ kind: 'pagebreak', label: `Page ${n}` });
-    type Line = { y: number; size: number; text: string };
-    const lines: Line[] = [];
-    for (const it of content.items as any[]) {
-      if (!it.str) { if (it.hasEOL && lines.length) lines[lines.length - 1].text += ' '; continue; }
-      const y = Math.round(it.transform[5]);
-      const size = Math.abs(it.transform[3]);
-      const last = lines[lines.length - 1];
-      if (last && Math.abs(last.y - y) < size * 0.5) last.text += it.str;
-      else lines.push({ y, size, text: it.str });
-    }
-    const sizes = lines.map((l) => l.size).sort((a, b) => a - b);
-    const body = sizes[Math.floor(sizes.length / 2)] ?? 10;
-    let para: Line[] = [];
-    const flush = () => {
-      const t = clean(para.map((l) => l.text).join(' '));
-      if (t) {
-        textChars += t.length;
-        const big = para[0].size > body * 1.25 && t.length < 160;
-        blocks.push(big ? { kind: 'heading', level: para[0].size > body * 1.6 ? 1 : 2, id: nid(), text: t } : { kind: 'paragraph', id: nid(), text: t });
+      if(el.localName==='sp') {
+        const ph=el.getElementsByTagNameNS(P,'ph')[0]?.getAttribute('type');
+        for(const p of Array.from(el.getElementsByTagNameNS(A,'p'))) {
+          const text=Array.from(p.getElementsByTagNameNS(A,'t')).map(t=>t.textContent ?? '').join('');
+          if(text.trim())blocks.push(ph==='title'||ph==='ctrTitle'?{kind:'heading',level:2,id:nid(),text}:{kind:'paragraph',id:nid(),text});
+        }return;
       }
-      para = [];
+      if(el.localName==='pic') {
+        const id=el.getElementsByTagNameNS(A,'blip')[0]?.getAttributeNS(R,'embed');
+        const target=id?rels.get(id):null;
+        if(target) {
+          const image=zip.file(target);const ext=target.split('.').pop()?.toLowerCase();
+          if(image&&ext&&/^(png|jpe?g|gif|bmp)$/.test(ext))blocks.push(await imageBlock(await image.async('uint8array'),`image/${ext==='jpg'?'jpeg':ext}`));
+          else warnings.push('بعض الصور المتجهة غير مدعومة في تحويل الشرائح؛ احتفظ بالعرض الأصلي.');
+        }return;
+      }
+      if(el.localName==='graphicFrame')warnings.push('يوجد مخطط أو رسم غير قابل لإعادة البناء؛ احتفظ بالعرض الأصلي.');
+      for(const c of Array.from(el.children))await visit(c);
     };
-    for (const l of lines) {
-      const prev = para[para.length - 1];
-      const gap = prev ? prev.y - l.y : 0;
-      const startsItem = /^\s*([•\-–▪●]|\d+[.)]|[a-zA-Z][.)])\s/.test(l.text);
-      if (prev && (gap > prev.size * 1.6 || Math.abs(prev.size - l.size) > 1.5 || startsItem)) flush();
-      para.push(l);
+    if(tree)await visit(tree);
+    for(const target of rels.values()) {
+      if(!target.includes('/notesSlides/'))continue;
+      const note=zip.file(target);if(!note)continue;
+      const nx=new DOMParser().parseFromString(await note.async('text'),'application/xml');
+      for(const sp of Array.from(nx.getElementsByTagNameNS(P,'sp'))) {
+        if(sp.getElementsByTagNameNS(P,'ph')[0]?.getAttribute('type')!=='body')continue;
+        for(const p of Array.from(sp.getElementsByTagNameNS(A,'p'))) {
+          const text=Array.from(p.getElementsByTagNameNS(A,'t')).map(t=>t.textContent??'').join('');
+          if(text.trim())blocks.push({kind:'paragraph',id:nid(),text});
+        }
+      }
     }
-    flush();
-    onProgress?.(n / pdf.numPages);
   }
-  if (textChars < 20) throw new Error('هذا الملف PDF ممسوح ضوئيا (صور فقط) ولا يحتوي نصا قابلا للاستخراج');
-  return blocks;
+  return {name:file.name.replace(/\.[^.]+$/,''),blocks,warnings:[...new Set(warnings)]};
 }
-
-export async function parseDocument(file: File, onProgress?: (p: number) => void): Promise<ParsedDoc> {
-  const kind = detectKind(file);
-  if (!kind) throw new Error('نوع الملف غير مدعوم. استخدم PDF أو DOCX أو PPTX');
-  if (file.size > MAX_FILE_BYTES) throw new Error('حجم الملف أكبر من 20 ميغابايت');
-  await checkSignature(file, kind);
-  counter = 0;
-  const blocks = kind === 'pdf' ? await fromPdf(file, onProgress) : kind === 'docx' ? await fromDocx(file) : await fromPptx(file);
-  return { name: file.name.replace(/\.[^.]+$/, ''), blocks };
+async function fromPdf(file:File,onProgress?:(p:number)=>void):Promise<ParsedDoc> {
+  const pdf=await pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise;
+  const blocks:Block[]=[];
+  const warnings=['تُحفظ صورة كل صفحة أصلية كاملة، ثم يأتي النص المستخرج وتحته ترجمته. الجداول والأعمدة لا تُعاد كخلايا قابلة للتعديل. PDF الممسوح ضوئياً يحتاج OCR غير متوفر حالياً.'];
+  let serial=0;
+  let textChars=0;
+  try {
+    if(pdf.numPages>80)throw new Error('الملف يتجاوز 80 صفحة؛ قسّمه إلى ملفات أصغر لتجنب استهلاك ذاكرة الهاتف.');
+    for(let n=1;n<=pdf.numPages;n++) {
+      const page=await pdf.getPage(n);
+      const content=await page.getTextContent();
+      blocks.push({kind:'pagebreak',label:`Page ${n}`});
+      const viewport=page.getViewport({scale:Math.min(1.5,1000/page.getViewport({scale:1}).width)});
+      const canvas=document.createElement('canvas');canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+      const ctx=canvas.getContext('2d');if(!ctx)throw new Error('تعذر عرض صفحة PDF.');
+      await page.render({canvasContext:ctx,viewport,canvas}).promise;
+      const blob=await new Promise<Blob|null>(r=>canvas.toBlob(r,'image/png'));if(!blob)throw new Error('تعذر حفظ صورة الصفحة.');
+      blocks.push({kind:'image',data:new Uint8Array(await blob.arrayBuffer()),mime:'image/png',width:canvas.width,height:canvas.height});
+      canvas.width=0;canvas.height=0;
+      let text='';let y:number|undefined;
+      const flush=()=>{if(text.trim()){blocks.push({kind:'paragraph',id:`s${++serial}`,text:text.trim()});textChars+=text.length;}text='';};
+      let pageChars=0;
+      for(const item of content.items) {
+        if(!('str' in item))continue;
+        const nextY=item.transform[5];
+        if(y!==undefined && Math.abs(nextY-y)>Math.max(item.height*1.7,20))flush();
+        text+= (text && !text.endsWith(' ') ? ' ' : '')+item.str;
+        if(item.hasEOL)text+='\n';
+        pageChars+=item.str.length;y=nextY;
+      }
+      flush();
+      if(pageChars<5)warnings.push(`الصفحة ${n} لا تحتوي نصاً مقروءاً؛ صورتها محفوظة لكن لم تتم ترجمة نصها.`);
+      page.cleanup();onProgress?.(n/pdf.numPages);
+      await new Promise(r=>setTimeout(r,0));
+    }
+  } finally {await pdf.destroy();}
+  if(textChars<5)throw new Error('ملف PDF عبارة عن صور فقط؛ يلزم OCR لترجمته، وهو غير متوفر حالياً.');
+  return {name:file.name.replace(/\.[^.]+$/,''),blocks,warnings:[...new Set(warnings)]};
+}
+export async function parseDocument(file:File,onProgress?:(p:number)=>void):Promise<ParsedDoc> {
+  const kind=detectKind(file);if(!kind)throw new Error('اختر PDF أو DOCX أو PPTX.');
+  await checkSignature(file,kind);
+  const doc=kind==='docx'?await parseWord(await file.arrayBuffer(),file.name.replace(/\.[^.]+$/,'')):kind==='pdf'?await fromPdf(file,onProgress):await fromPptx(file);
+  return doc;
 }
