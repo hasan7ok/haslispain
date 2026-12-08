@@ -86,7 +86,8 @@ async function fromPptx(file:File):Promise<ParsedDoc> {
   return {name:file.name.replace(/\.[^.]+$/,''),blocks,warnings:[...new Set(warnings)]};
 }
 async function fromPdf(file:File,onProgress?:(p:number)=>void):Promise<ParsedDoc> {
-  const pdf=await pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise;
+  const loading=pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer())});
+  const pdf=await loading.promise;
   const blocks:Block[]=[];
   const warnings=['تُحفظ صورة كل صفحة أصلية كاملة، ثم يأتي النص المستخرج وتحته ترجمته. الجداول والأعمدة لا تُعاد كخلايا قابلة للتعديل. PDF الممسوح ضوئياً يحتاج OCR غير متوفر حالياً.'];
   let serial=0;
@@ -120,7 +121,7 @@ async function fromPdf(file:File,onProgress?:(p:number)=>void):Promise<ParsedDoc
       page.cleanup();onProgress?.(n/pdf.numPages);
       await new Promise(r=>setTimeout(r,0));
     }
-  } finally {await pdf.destroy();}
+  } finally {await loading.destroy();}
   if(textChars<5)throw new Error('ملف PDF عبارة عن صور فقط؛ يلزم OCR لترجمته، وهو غير متوفر حالياً.');
   return {name:file.name.replace(/\.[^.]+$/,''),blocks,warnings:[...new Set(warnings)]};
 }

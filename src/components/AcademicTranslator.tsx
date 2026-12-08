@@ -6,7 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Progress } from '@/components/ui/progress';
 import { parseDocument, detectKind, MAX_FILE_BYTES } from '@/lib/docTranslator/extract';
 import { batchSegments, joinTranslations, segmentsOf, verifyCoverage, type ParsedDoc, type Segment } from '@/lib/docTranslator/types';
-import { translatorAvailability, translateBatch, type BatchResult } from '@/lib/docTranslator/client';
+import { translatorAvailability, translateBatch, type BatchResult, type BatchResponse } from '@/lib/docTranslator/client';
 import { downloadBlob, exportDocx, exportPdf } from '@/lib/docTranslator/export';
 
 const languages=[['ar','العربية'],['en','الإنجليزية'],['es','الإسبانية'],['fr','الفرنسية'],['de','الألمانية'],['tr','التركية']];
@@ -56,7 +56,7 @@ export default function AcademicTranslator() {
       for(;state.next<state.batches.length;state.next++) {
         const batch=state.batches[state.next];
         const context=state.next?state.batches[state.next-1].map(s=>s.text).join('\n').slice(-1500):'';
-        let result;
+        let result: BatchResponse;
         if(retryState) {
           result=await translateBatch(batch,target,state.glossary,context,'status');
           if(result.status==='failed')result=await translateBatch(batch,target,state.glossary,context,'retry');
