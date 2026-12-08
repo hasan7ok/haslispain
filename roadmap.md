@@ -15,7 +15,8 @@
 - [ ] Pronunciation scoring with AI; real spaced repetition
 
 ## Academic document translator
-- [ ] Integrate a translator tab without changing existing chat
-- [ ] Parse PDF, DOCX and PPTX privately and generate bilingual DOCX/PDF
-- [ ] Test extraction, tables, images, medical text and long files
+- [x] Integrate a translator tab without changing existing chat
+- [x] Parse PDF, DOCX and PPTX privately and generate bilingual DOCX/PDF (export verified with curated translations; PDF is rasterized)
+- [x] Test extraction, tables, images, medical text and long files; phone/desktop fit; no inference requests
 - [ ] Real AI end-to-end translation — blocked: owner declined AI credit use; keep inference disabled
+- [ ] Full-fidelity PDF/PPTX layout, chart reconstruction and scanned-PDF OCR — blocked: unavailable conversion/OCR service; explicit per-file warnings shown
