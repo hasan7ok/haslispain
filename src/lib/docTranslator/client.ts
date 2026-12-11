@@ -21,12 +21,13 @@ export async function translateBatch(segments:Segment[],targetLang:string,glossa
   if(!response.headers.get('content-type')?.includes('ndjson'))return response.json();
   const reader=response.body?.getReader();if(!reader)throw new Error('استجابة غير قابلة للقراءة.');
   const decoder=new TextDecoder();let pending='';let final:BatchResponse|undefined;
-  while(true) {
+  try { while(true) {
     const {value,done}=await reader.read();pending+=decoder.decode(value,{stream:!done});
     const lines=pending.split('\n');pending=lines.pop()??'';
+    if(pending.length>2000000)throw new Error('استجابة الدفعة كبيرة جداً؛ افحص حالتها دون تكرار الترجمة.');
     for(const line of lines)if(line.trim()){const event:BatchResponse=JSON.parse(line);if(event.status!=='processing')final=event;}
-    if(done)break;
-  }
+    if(done){if(pending.trim()){const event:BatchResponse=JSON.parse(pending);if(event.status!=='processing')final=event;}break;}
+  } } finally {reader.releaseLock();}
   if(!final)throw new Error('انقطع الاتصال؛ افحص حالة الدفعة قبل إعادة المحاولة.');
   return final;
 }

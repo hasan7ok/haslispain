@@ -1,4 +1,10 @@
 # Current tasks
+## Requested security audit
+- [x] Remove personal-learning footer text and star from sign-in
+- [ ] Audit application, database authorization and document processing; fix verified issues
+- [ ] Run regression and real-browser file checks without AI spending
+- [ ] Report verified security posture and remaining blockers; deep scan runs separately
+
 - [x] Refine shared UI, typography, navigation and photographed home in frosted Arctic style
 - [x] Add study studio: search, focus timer, weekly planner, daily phrase
 - [ ] Verify new tools and mobile/desktop layouts

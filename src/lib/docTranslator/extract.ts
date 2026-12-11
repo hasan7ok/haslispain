@@ -1,7 +1,7 @@
 import * as pdfjs from 'pdfjs-dist';
 import workerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { Block, ParsedDoc } from './types';
-import { imageBlock, parseWord, resolveZipPath, safeZip } from './ooxml';
+import { imageBlock, parseWord, resolveZipPath, safeZip, safeXml } from './ooxml';
 pdfjs.GlobalWorkerOptions.workerSrc=workerSrc;
 export const MAX_FILE_BYTES=20*1024*1024;
 export type DocKind='pdf'|'docx'|'pptx';
@@ -19,6 +19,7 @@ async function fromPptx(file:File):Promise<ParsedDoc> {
   const zip=await safeZip(await file.arrayBuffer());
   const slides=Object.keys(zip.files).filter(p=>/^ppt\/slides\/slide\d+\.xml$/.test(p)).sort((a,b)=>Number(a.match(/\d+/)?.[0])-Number(b.match(/\d+/)?.[0]));
   if(!slides.length)throw new Error('لا توجد شرائح قابلة للقراءة.');
+  if(slides.length>80)throw new Error('العرض يتجاوز 80 شريحة؛ قسّمه إلى ملفات أصغر.');
   const blocks:Block[]=[];
   const warnings=['يُحوّل العرض إلى مستند ثنائي اللغة، وليس إلى شرائح مطابقة. مواضع الأشكال والمخططات غير مدعومة بالكامل.'];
   const A='http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -29,11 +30,11 @@ async function fromPptx(file:File):Promise<ParsedDoc> {
   for(const [i,path] of slides.entries()) {
     blocks.push({kind:'pagebreak',label:`Slide ${i+1}`});
     const f=zip.file(path);if(!f)continue;
-    const xml=new DOMParser().parseFromString(await f.async('text'),'application/xml');
+    const xml=safeXml(await f.async('text'));
     const rel=zip.file(path.replace('slides/','slides/_rels/')+'.rels');
     const rels=new Map<string,string>();
     if(rel) {
-      const rxml=new DOMParser().parseFromString(await rel.async('text'),'application/xml');
+      const rxml=safeXml(await rel.async('text'));
       for(const r of Array.from(rxml.getElementsByTagName('Relationship'))) {
         const id=r.getAttribute('Id'),target=r.getAttribute('Target');
         if(id&&target&&r.getAttribute('TargetMode')!=='External')rels.set(id,resolveZipPath(path,target));
@@ -73,7 +74,7 @@ async function fromPptx(file:File):Promise<ParsedDoc> {
     for(const target of rels.values()) {
       if(!target.includes('/notesSlides/'))continue;
       const note=zip.file(target);if(!note)continue;
-      const nx=new DOMParser().parseFromString(await note.async('text'),'application/xml');
+      const nx=safeXml(await note.async('text'));
       for(const sp of Array.from(nx.getElementsByTagNameNS(P,'sp'))) {
         if(sp.getElementsByTagNameNS(P,'ph')[0]?.getAttribute('type')!=='body')continue;
         for(const p of Array.from(sp.getElementsByTagNameNS(A,'p'))) {
@@ -86,19 +87,22 @@ async function fromPptx(file:File):Promise<ParsedDoc> {
   return {name:file.name.replace(/\.[^.]+$/,''),blocks,warnings:[...new Set(warnings)]};
 }
 async function fromPdf(file:File,onProgress?:(p:number)=>void):Promise<ParsedDoc> {
+  // PDF.js 6 no longer exposes the legacy eval toggle; only render/text APIs are used.
   const loading=pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer())});
-  const pdf=await loading.promise;
   const blocks:Block[]=[];
   const warnings=['تُحفظ صورة كل صفحة أصلية كاملة، ثم يأتي النص المستخرج وتحته ترجمته. الجداول والأعمدة لا تُعاد كخلايا قابلة للتعديل. PDF الممسوح ضوئياً يحتاج OCR غير متوفر حالياً.'];
   let serial=0;
   let textChars=0;
   try {
+    const pdf=await loading.promise;
     if(pdf.numPages>80)throw new Error('الملف يتجاوز 80 صفحة؛ قسّمه إلى ملفات أصغر لتجنب استهلاك ذاكرة الهاتف.');
     for(let n=1;n<=pdf.numPages;n++) {
       const page=await pdf.getPage(n);
       const content=await page.getTextContent();
       blocks.push({kind:'pagebreak',label:`Page ${n}`});
-      const viewport=page.getViewport({scale:Math.min(1.5,1000/page.getViewport({scale:1}).width)});
+      const original=page.getViewport({scale:1});
+      if(!Number.isFinite(original.width)||!Number.isFinite(original.height)||original.width<=0||original.height<=0)throw new Error('أبعاد صفحة PDF غير صالحة.');
+      const viewport=page.getViewport({scale:Math.min(1.5,1000/original.width,1500/original.height)});
       const canvas=document.createElement('canvas');canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
       const ctx=canvas.getContext('2d');if(!ctx)throw new Error('تعذر عرض صفحة PDF.');
       await page.render({canvasContext:ctx,viewport,canvas}).promise;
@@ -129,5 +133,6 @@ export async function parseDocument(file:File,onProgress?:(p:number)=>void):Prom
   const kind=detectKind(file);if(!kind)throw new Error('اختر PDF أو DOCX أو PPTX.');
   await checkSignature(file,kind);
   const doc=kind==='docx'?await parseWord(await file.arrayBuffer(),file.name.replace(/\.[^.]+$/,'')):kind==='pdf'?await fromPdf(file,onProgress):await fromPptx(file);
+  if(doc.blocks.length>20000)throw new Error('المستند يتجاوز عدد الأجزاء الآمن؛ قسّمه إلى ملفات أصغر.');
   return doc;
 }

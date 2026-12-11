@@ -241,6 +241,7 @@ export type Database = {
         Args: { p_key: string; p_user: string }
         Returns: Json
       }
+      consume_chat_request: { Args: { p_user: string }; Returns: boolean }
     }
     Enums: {
       [_ in never]: never

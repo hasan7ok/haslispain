@@ -1,6 +1,5 @@
 import { AlignmentType, Document, HeadingLevel, ImageRun, Packer, Paragraph, Table, TableCell, TableRow, TextRun } from 'docx';
-import JSZip from 'jszip';
-import { W, wordPaths, wordText } from './ooxml';
+import { W, wordPaths, safeZip, safeXml } from './ooxml';
 import { verifyCoverage, type Block, type ParsedDoc } from './types';
 
 const rtl=(t:string)=>/^[^a-zA-Z]*[\u0600-\u06ff]/.test(t);
@@ -16,11 +15,11 @@ function pair(id:string,text:string,t:Map<string,string>,target:string) {
 }
 async function preserveWord(doc:ParsedDoc,t:Map<string,string>,target:string):Promise<Blob> {
   if(!doc.originalDocx)throw new Error('المستند الأصلي غير متاح.');
-  const zip=await JSZip.loadAsync(doc.originalDocx);
+  const zip=await safeZip(doc.originalDocx);
   const sources=doc.paragraphSources ?? [];
   for(const path of wordPaths(zip)) {
     const entry=zip.file(path);if(!entry)continue;
-    const xml=new DOMParser().parseFromString(await entry.async('text'),'application/xml');
+    const xml=safeXml(await entry.async('text'));
     const original=Array.from(xml.getElementsByTagNameNS(W,'p'));
     for(const source of sources.filter(s=>s.path===path)) {
       const p=original[source.index];if(!p?.parentNode)throw new Error('تعذر مطابقة الفقرة الأصلية.');
@@ -74,7 +73,10 @@ export function blockHtml(b:Block,t:Map<string,string>,target:string) {
   if(b.kind==='heading')return `<section class="document-heading">${p(b.id,b.text)}</section>`;
   if(b.kind==='table')return `<table>${b.rows.map(row=>`<tr>${row.map(c=>`<td>${(c.paragraphs??[c]).map(s=>p(s.id,s.text)).join('')}</td>`).join('')}</tr>`).join('')}</table>`;
   if(b.kind==='list')return `<${b.ordered?'ol':'ul'}>${b.items.map(s=>`<li>${p(s.id,s.text)}</li>`).join('')}</${b.ordered?'ol':'ul'}>`;
-  if(b.kind==='image')return `<section><img alt="" src="data:${b.mime};base64,${base64(b.data)}"></section>`;
+  if(b.kind==='image') {
+    if(!/^image\/(png|jpeg|gif|bmp)$/.test(b.mime))throw new Error('نوع صورة غير آمن.');
+    return `<section><img alt="" src="data:${b.mime};base64,${base64(b.data)}"></section>`;
+  }
   return `<section class="document-heading">${escapeHtml(b.label)}</section>`;
 }
 export async function exportPdf(doc:ParsedDoc,t:Map<string,string>,target='ar',progress?:(n:number)=>void) {

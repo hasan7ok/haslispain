@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { FileText, Upload, X, Languages, Download, ShieldCheck, Loader2, RotateCcw, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -28,13 +28,14 @@ export default function AcademicTranslator() {
   const [retryState,setRetryState]=useState(false);
   const availability=useQuery({queryKey:['academic-translator-availability'],queryFn:translatorAvailability,retry:false,staleTime:60000});
   const available=availability.data===true;
+  useEffect(()=>()=>{revision.current++;},[]);
   const busy=phase==='reading'||phase==='translating'||Boolean(exporting);
   const reset=()=>{
     revision.current++;job.current=null;setFile(null);setDoc(null);setPhase('idle');setProgress(0);setError('');setTranslations(new Map());setRetryState(false);
     if(input.current)input.current.value='';
   };
   const choose=async(selected:File|undefined)=>{
-    if(!selected||active.current)return;
+    if(!selected||active.current||busy)return;
     reset();const rev=revision.current;
     if(!detectKind(selected)){setError('اختر ملف PDF أو DOCX أو PPTX.');return;}
     if(!selected.size||selected.size>MAX_FILE_BYTES){setError('الملف فارغ أو حجمه يتجاوز 20 ميغابايت.');return;}

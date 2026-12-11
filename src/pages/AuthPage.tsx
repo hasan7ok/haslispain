@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeft, Check, Eye, EyeOff, Loader2, LockKeyhole, RefreshCw, Sparkles, UserPlus } from 'lucide-react';
+import { ArrowLeft, Check, Eye, EyeOff, Loader2, LockKeyhole, RefreshCw, UserPlus } from 'lucide-react';
 import { z } from 'zod';
 import PixelAvatar from '@/components/PixelAvatar';
 import { Button } from '@/components/ui/button';
@@ -56,12 +56,12 @@ export default function AuthPage({ onSignUp, onSignIn, checkUsername }: AuthPage
     setSuccess('');
 
     const emailResult = emailSchema.safeParse(email);
-    if (!emailResult.success) return setError(emailResult.error.errors[0].message);
+    if (!emailResult.success) return setError(emailResult.error.issues[0].message);
     const passwordResult = passwordSchema.safeParse(password);
-    if (!passwordResult.success) return setError(passwordResult.error.errors[0].message);
+    if (!passwordResult.success) return setError(passwordResult.error.issues[0].message);
     if (mode === 'signup') {
       const usernameResult = usernameSchema.safeParse(username);
-      if (!usernameResult.success) return setError(usernameResult.error.errors[0].message);
+      if (!usernameResult.success) return setError(usernameResult.error.issues[0].message);
       if (usernameAvailable === false) return setError('هذا الاسم مستخدم بالفعل');
     }
 
@@ -163,7 +163,6 @@ export default function AuthPage({ onSignUp, onSignIn, checkUsername }: AuthPage
 
             <div className="mt-7 flex items-center justify-between border-t border-border pt-5 text-xs text-muted-foreground">
               <a href="/how-it-works" className="transition-colors hover:text-primary">كيف يعمل PIXÑOL؟</a>
-              <span className="flex items-center gap-1.5"><Sparkles className="size-3.5 text-accent" /> تجربة تعلّم شخصية</span>
             </div>
           </motion.div>
         </section>

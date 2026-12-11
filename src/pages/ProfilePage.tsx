@@ -87,7 +87,7 @@ export default function ProfilePage() {
   const handleSave = async () => {
     setError(''); setSuccess('');
     const parsed = usernameSchema.safeParse(username);
-    if (!parsed.success) { setError(parsed.error.errors[0].message); return; }
+    if (!parsed.success) { setError(parsed.error.issues[0].message); return; }
     if (username !== profile?.username && usernameAvailable === false) { setError('هذا الاسم مستخدم بالفعل'); return; }
 
     setSaving(true);

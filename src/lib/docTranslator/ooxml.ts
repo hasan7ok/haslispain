@@ -4,6 +4,12 @@ export const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 export const wordText = (p: Element) => Array.from(p.getElementsByTagNameNS(W, 't')).map(n => n.textContent ?? '').join('');
 export const wordPaths = (zip: JSZip) => Object.keys(zip.files).filter(p => /^word\/(document|header\d+|footer\d+|footnotes|endnotes|comments)\.xml$/.test(p)).sort((a,b) => a==='word/document.xml' ? -1 : b==='word/document.xml' ? 1 : a.localeCompare(b));
+export function safeXml(text: string): XMLDocument {
+  if (text.length > 8 * 1024 * 1024 || /<!\s*(DOCTYPE|ENTITY)\b/i.test(text)) throw new Error('بنية XML غير آمنة أو كبيرة جداً.');
+  const xml = new DOMParser().parseFromString(text, 'application/xml');
+  if (xml.getElementsByTagName('parsererror').length) throw new Error('تعذر قراءة بنية المستند.');
+  return xml;
+}
 export function resolveZipPath(base: string, relative: string) {
   const parts = (base.slice(0,base.lastIndexOf('/')+1)+relative).split('/');
   const resolved: string[]=[];
@@ -17,13 +23,32 @@ export async function safeZip(data: ArrayBuffer) {
   // Preflight declared expansion size before any XML/image inflation.
   let total=0;
   for(const f of files) {
-    const size=(f as unknown as { _data?: {uncompressedSize?:number} })._data?.uncompressedSize ?? 0;
+    const metadata=(f as unknown as { _data?: {uncompressedSize?:number;compressedSize?:number} })._data;
+    const size=metadata?.uncompressedSize ?? 0;
+    if (!Number.isSafeInteger(size) || size < 0 || size > 12 * 1024 * 1024 || (size > 1024 * 1024 && size / Math.max(1,metadata?.compressedSize ?? 0) > 200)) throw new Error('مكوّن مضغوط يتجاوز حد المعالجة الآمن.');
+    if (/(^|\/)(vbaProject\.bin|embeddings|activeX)(\/|$)/i.test(f.name) || /\.(exe|dll|com|bat|cmd|js|vbs|ps1)$/i.test(f.name)) throw new Error('المستند يحتوي مكونات تنفيذية أو مرفقات غير آمنة.');
     total+=size;
     if(total>100*1024*1024) throw new Error('المستند المضغوط يتجاوز حد المعالجة الآمن.');
+  }
+  // Refuse active content before preserving the original Word package for download.
+  for (const f of files.filter(f => /\.(xml|rels)$/i.test(f.name))) {
+    const text=await f.async('text');
+    const xml=safeXml(text);
+    if (/macroEnabled|vbaProject/i.test(text) || Array.from(xml.getElementsByTagName('*')).some(el => ['altChunk','oleObject','object','control'].includes(el.localName))) throw new Error('المستند يحتوي محتوى نشطاً غير مدعوم بأمان.');
+    for (const el of Array.from(xml.getElementsByTagName('*'))) {
+      if (['instrText','fldSimple'].includes(el.localName) && /\b(DDE(?:AUTO)?|INCLUDETEXT|INCLUDEPICTURE|LINK|MACROBUTTON)\b/i.test(el.textContent ?? el.getAttributeNS(W,'instr') ?? '')) throw new Error('المستند يحتوي حقولاً خارجية غير آمنة.');
+      if (el.localName === 'Relationship' && el.getAttribute('TargetMode') === 'External') {
+        const type=el.getAttribute('Type') ?? '';
+        const target=el.getAttribute('Target') ?? '';
+        if (!type.endsWith('/hyperlink') || !/^(https?:\/\/|mailto:)/i.test(target)) throw new Error('المستند يحتوي موارد خارجية غير آمنة.');
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve,0));
   }
   return zip;
 }
 export async function imageBlock(data: Uint8Array, mime:string): Promise<Block> {
+  if (!/^image\/(png|jpeg|gif|bmp)$/.test(mime) || data.byteLength > 12 * 1024 * 1024) throw new Error('نوع الصورة أو حجمها غير آمن.');
   const bytes=new Uint8Array(data);
   const blob=new Blob([bytes.buffer],{type:mime});
   const url=URL.createObjectURL(blob);
@@ -34,6 +59,7 @@ export async function imageBlock(data: Uint8Array, mime:string): Promise<Block> 
     img.src=url;
   });
   URL.revokeObjectURL(url);
+  if (!size.width || !size.height || size.width * size.height > 16000000) throw new Error('أبعاد الصورة تتجاوز حد المعالجة الآمن.');
   return {kind:'image',data:bytes,mime,...size};
 }
 export async function parseWord(data:ArrayBuffer,name:string):Promise<ParsedDoc> {
@@ -45,8 +71,7 @@ export async function parseWord(data:ArrayBuffer,name:string):Promise<ParsedDoc>
   let serial=0;
   for(const path of wordPaths(zip)) {
     const entry=zip.file(path); if(!entry) continue;
-    const xml=new DOMParser().parseFromString(await entry.async('text'),'application/xml');
-    if(xml.getElementsByTagName('parsererror').length) throw new Error('تعذر قراءة بنية مستند Word.');
+    const xml=safeXml(await entry.async('text'));
     const paragraphs=Array.from(xml.getElementsByTagNameNS(W,'p'));
     const ids=new Map<Element,string>();
     paragraphs.forEach((p,index)=>{if(wordText(p).trim()) {const id=`s${++serial}`; ids.set(p,id);sources.push({id,path,index});}});
@@ -54,7 +79,7 @@ export async function parseWord(data:ArrayBuffer,name:string):Promise<ParsedDoc>
     const rel=zip.file(path.replace('word/','word/_rels/')+'.rels');
     const relMap=new Map<string,string>();
     if(rel) {
-      const rxml=new DOMParser().parseFromString(await rel.async('text'),'application/xml');
+      const rxml=safeXml(await rel.async('text'));
       for(const r of Array.from(rxml.getElementsByTagName('Relationship'))) {
         const id=r.getAttribute('Id'),target=r.getAttribute('Target');
         if(id && target && r.getAttribute('TargetMode')!=='External') relMap.set(id,resolveZipPath(path,target));

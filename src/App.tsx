@@ -54,7 +54,8 @@ function AppContent() {
     if (auth.profile?.username && auth.profile.quiz_completed) {
       const currentState = localStorage.getItem('pixnol-game-state');
       if (currentState) {
-        const parsed = JSON.parse(currentState);
+        let parsed;
+        try { parsed = JSON.parse(currentState); } catch { updateUsername(auth.profile.username);return; }
         if (parsed.username !== auth.profile.username) {
           updateUsername(auth.profile.username);
         }

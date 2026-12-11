@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { activateGameCache } from '@/lib/gameCache';
 import { supabase } from '@/integrations/supabase/client';
 import type { User, Session } from '@supabase/supabase-js';
 
@@ -18,6 +19,7 @@ export function useAuth() {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
+  const currentUserId=useRef<string|null>(null);
 
   const fetchProfile = useCallback(async (userId: string) => {
     const { data } = await supabase
@@ -25,13 +27,16 @@ export function useAuth() {
       .select('*')
       .eq('user_id', userId)
       .single();
-    if (data) setProfile(data as Profile);
+    if (data && currentUserId.current===userId) setProfile(data as Profile);
   }, []);
 
   useEffect(() => {
     // Set up auth state listener FIRST
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (_event, session) => {
+        currentUserId.current=session?.user.id ?? null;
+        activateGameCache(localStorage,currentUserId.current);
+        window.dispatchEvent(new Event('pixnol-game-state'));
         setSession(session);
         setUser(session?.user ?? null);
         if (session?.user) {
@@ -45,6 +50,9 @@ export function useAuth() {
 
     // THEN check for existing session
     supabase.auth.getSession().then(({ data: { session } }) => {
+      currentUserId.current=session?.user.id ?? null;
+      activateGameCache(localStorage,currentUserId.current);
+      window.dispatchEvent(new Event('pixnol-game-state'));
       setSession(session);
       setUser(session?.user ?? null);
       if (session?.user) {

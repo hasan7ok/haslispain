@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { saveGameCache } from '@/lib/gameCache';
 
 export interface CharacterConfig {
   skinColor: string;
@@ -66,7 +67,7 @@ export function useGameState() {
   useEffect(() => {
     const serialized = JSON.stringify(state);
     if (localStorage.getItem(STORAGE_KEY) !== serialized) {
-      localStorage.setItem(STORAGE_KEY, serialized);
+      saveGameCache(localStorage, serialized);
       window.dispatchEvent(new Event('pixnol-progress-changed'));
     }
   }, [state]);
@@ -76,7 +77,7 @@ export function useGameState() {
     const reload = () => {
       try {
         const saved = localStorage.getItem(STORAGE_KEY);
-        if (!saved) return;
+        if (!saved) { setState(DEFAULT_STATE); return; }
         const parsed = JSON.parse(saved);
         setState(prev => JSON.stringify(prev) === saved ? prev : { ...DEFAULT_STATE, ...parsed, character: { ...DEFAULT_CHARACTER, ...parsed.character } });
       } catch { /* ignore */ }
