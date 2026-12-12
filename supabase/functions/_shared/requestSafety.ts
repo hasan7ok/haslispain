@@ -20,7 +20,7 @@ export async function readBoundedJson(req: Request, limit = 100000): Promise<unk
 }
 
 export function verifyAcademicNumbers(source: string, translated: string) {
-  const numbers = (text: string) => text.match(/\d+(?:[.,]\d+)*/g) ?? [];
+  const numbers = (text: string): string[] => Array.from(text.match(/\d+(?:[.,]\d+)*/g) ?? []);
   const available = numbers(translated);
   for (const number of numbers(source)) {
     const index = available.indexOf(number);

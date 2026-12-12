@@ -1,9 +1,11 @@
 # Current tasks
 ## Requested security audit
 - [x] Remove personal-learning footer text and star from sign-in
-- [ ] Audit application, database authorization and document processing; fix verified issues
-- [ ] Run regression and real-browser file checks without AI spending
-- [ ] Report verified security posture and remaining blockers; deep scan runs separately
+- [x] Audit application, database authorization and document processing; harden uploads, AI requests, quotas and account caches
+- [x] Run regression and real-browser file checks without AI spending (30 tests; two-account ownership check)
+- [x] Report verified security posture and remaining issues; deep scan completed
+- [ ] Restrict lesson delivery to authenticated users — waiting on owner decision whether educational content is private
+- [ ] Server-authoritative learning progression — current client-driven learning model permits self-edited levels; requires a separate verified scoring implementation, not a client-side patch
 
 - [x] Refine shared UI, typography, navigation and photographed home in frosted Arctic style
 - [x] Add study studio: search, focus timer, weekly planner, daily phrase

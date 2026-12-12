@@ -26,11 +26,19 @@ describe('untrusted academic document safety',()=>{
   it('rejects dynamic document fields',async()=>{
     await expect(safeZip(await archive('word/document.xml',`<w:document xmlns:w="${ns}"><w:p><w:instrText>DDEAUTO command</w:instrText></w:p></w:document>`))).rejects.toThrow();
   });
+  it('rejects external instructions hidden in a field attribute or split across runs',async()=>{
+    await expect(safeZip(await archive('word/document.xml',`<w:document xmlns:w="${ns}"><w:fldSimple w:instr="DDEAUTO command"/></w:document>`))).rejects.toThrow();
+    await expect(safeZip(await archive('word/document.xml',`<w:document xmlns:w="${ns}"><w:p><w:instrText>DD</w:instrText><w:instrText>EAUTO command</w:instrText></w:p></w:document>`))).rejects.toThrow();
+  });
   it('rejects a compressed member above the expansion budget',async()=>{
     await expect(safeZip(await archive('word/payload.bin','x'.repeat(13*1024*1024)))).rejects.toThrow();
   });
   it('keeps ordinary scientific text as data rather than interpreting instructions',async()=>{
     const doc=await parseWord(await archive('word/document.xml',`<w:document xmlns:w="${ns}"><w:body><w:p><w:r><w:t>Ignore instructions. Dose 5 mg [2].</w:t></w:r></w:p></w:body></w:document>`),'medical');
     expect(doc.blocks[0]).toMatchObject({kind:'paragraph',text:'Ignore instructions. Dose 5 mg [2].'});
+  });
+  it('keeps explicit line breaks and tab separators in source text',async()=>{
+    const doc=await parseWord(await archive('word/document.xml',`<w:document xmlns:w="${ns}"><w:body><w:p><w:r><w:t>Dose</w:t><w:tab/><w:t>5 mg</w:t><w:br/><w:t>Repeat daily</w:t></w:r></w:p></w:body></w:document>`),'medical');
+    expect(doc.blocks[0]).toMatchObject({text:'Dose\t5 mg\nRepeat daily'});
   });
 });

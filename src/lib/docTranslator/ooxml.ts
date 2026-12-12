@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 import type { Block, ParsedDoc, Segment } from './types';
 export const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-export const wordText = (p: Element) => Array.from(p.getElementsByTagNameNS(W, 't')).map(n => n.textContent ?? '').join('');
+export const wordText = (p: Element) => Array.from(p.getElementsByTagNameNS(W, '*')).map(n => n.localName==='t' ? n.textContent ?? '' : n.localName==='tab' ? '\t' : ['br','cr'].includes(n.localName) ? '\n' : '').join('');
 export const wordPaths = (zip: JSZip) => Object.keys(zip.files).filter(p => /^word\/(document|header\d+|footer\d+|footnotes|endnotes|comments)\.xml$/.test(p)).sort((a,b) => a==='word/document.xml' ? -1 : b==='word/document.xml' ? 1 : a.localeCompare(b));
 export function safeXml(text: string): XMLDocument {
   if (text.length > 8 * 1024 * 1024 || /<!\s*(DOCTYPE|ENTITY)\b/i.test(text)) throw new Error('بنية XML غير آمنة أو كبيرة جداً.');
@@ -34,9 +34,10 @@ export async function safeZip(data: ArrayBuffer) {
   for (const f of files.filter(f => /\.(xml|rels)$/i.test(f.name))) {
     const text=await f.async('text');
     const xml=safeXml(text);
+    const instructions=Array.from(xml.getElementsByTagName('*')).filter(el=>['instrText','fldSimple'].includes(el.localName)).map(el=>(el.textContent ?? '')+(el.getAttributeNS(W,'instr') ?? '')).join('');
+    if(/\b(DDE(?:AUTO)?|INCLUDETEXT|INCLUDEPICTURE|LINK|MACROBUTTON|HYPERLINK)\b/i.test(instructions))throw new Error('المستند يحتوي حقولاً خارجية غير آمنة.');
     if (/macroEnabled|vbaProject/i.test(text) || Array.from(xml.getElementsByTagName('*')).some(el => ['altChunk','oleObject','object','control'].includes(el.localName))) throw new Error('المستند يحتوي محتوى نشطاً غير مدعوم بأمان.');
     for (const el of Array.from(xml.getElementsByTagName('*'))) {
-      if (['instrText','fldSimple'].includes(el.localName) && /\b(DDE(?:AUTO)?|INCLUDETEXT|INCLUDEPICTURE|LINK|MACROBUTTON)\b/i.test(el.textContent ?? el.getAttributeNS(W,'instr') ?? '')) throw new Error('المستند يحتوي حقولاً خارجية غير آمنة.');
       if (el.localName === 'Relationship' && el.getAttribute('TargetMode') === 'External') {
         const type=el.getAttribute('Type') ?? '';
         const target=el.getAttribute('Target') ?? '';
@@ -52,13 +53,14 @@ export async function imageBlock(data: Uint8Array, mime:string): Promise<Block> 
   const bytes=new Uint8Array(data);
   const blob=new Blob([bytes.buffer],{type:mime});
   const url=URL.createObjectURL(blob);
-  const size=await new Promise<{width:number;height:number}>(resolve=>{
+  let size:{width:number;height:number};
+  try {size=await new Promise<{width:number;height:number}>((resolve,reject)=>{
     const img=new Image();
-    img.onload=()=>resolve({width:img.naturalWidth,height:img.naturalHeight});
-    img.onerror=()=>resolve({width:400,height:300});
+    const timer=setTimeout(()=>{img.src='';reject(new Error('تعذرت قراءة صورة المستند.'));},10000);
+    img.onload=()=>{clearTimeout(timer);resolve({width:img.naturalWidth,height:img.naturalHeight});};
+    img.onerror=()=>{clearTimeout(timer);reject(new Error('صورة المستند تالفة أو غير مدعومة.'));};
     img.src=url;
-  });
-  URL.revokeObjectURL(url);
+  });}finally{URL.revokeObjectURL(url);}
   if (!size.width || !size.height || size.width * size.height > 16000000) throw new Error('أبعاد الصورة تتجاوز حد المعالجة الآمن.');
   return {kind:'image',data:bytes,mime,...size};
 }
